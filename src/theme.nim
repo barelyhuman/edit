@@ -1,7 +1,7 @@
 ## theme.nim
 ## Color palette and font constants for the editor.
 
-import nimx/[types, color, font]
+import nimx/[types, font]
 import std/os
 
 # ── Colors ────────────────────────────────────────────────────────────────────
@@ -76,13 +76,15 @@ proc loadFonts*() =
   else:
     gUIFont = systemFontOfSize(FontSizeUI)
 
-proc monoFont*(): Font =
-  if gMonoFont.isNil: gMonoFont = systemFontOfSize(FontSizeEditor)
-  gMonoFont
+proc monoFont*(): Font {.gcsafe.} =
+  {.cast(gcsafe).}:
+    if gMonoFont.isNil: gMonoFont = systemFontOfSize(FontSizeEditor)
+    result = gMonoFont
 
-proc uiFont*(): Font =
-  if gUIFont.isNil: gUIFont = systemFontOfSize(FontSizeUI)
-  gUIFont
+proc uiFont*(): Font {.gcsafe.} =
+  {.cast(gcsafe).}:
+    if gUIFont.isNil: gUIFont = systemFontOfSize(FontSizeUI)
+    result = gUIFont
 
-proc lineHeight*(): float32 =
+proc lineHeight*(): float32 {.gcsafe.} =
   monoFont().height * LineHeightMult

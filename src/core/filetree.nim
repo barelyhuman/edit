@@ -61,6 +61,15 @@ proc moveUp*(ft: FileTree) =
 proc moveDown*(ft: FileTree) =
   if ft.selected < ft.entries.len - 1: inc ft.selected
 
+proc ensureVisible*(ft: FileTree, visibleRows: int) =
+  ## Adjust scrollRow so that ft.selected is within the visible window.
+  if ft.selected < ft.scrollRow:
+    ft.scrollRow = ft.selected
+  elif ft.selected >= ft.scrollRow + visibleRows:
+    ft.scrollRow = ft.selected - visibleRows + 1
+  let maxScroll = max(0, ft.entries.len - visibleRows)
+  ft.scrollRow = max(0, min(ft.scrollRow, maxScroll))
+
 proc toggleExpand*(ft: FileTree) =
   if ft.entries.len == 0: return
   let e = ft.entries[ft.selected]

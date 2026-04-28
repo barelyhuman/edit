@@ -2,7 +2,7 @@
 ## Custom-drawn editor pane: text rendering, cursor, scroll, keyboard.
 
 import nimx/[view, types, context, font, event, view_event_handling, keyboard]
-import std/[unicode, strutils, os]
+import std/unicode
 import ../theme
 import ../core/buffer
 
@@ -12,7 +12,8 @@ type
     scrollRow*:    int
     scrollCol*:    int       ## horizontal scroll in rune columns
     charW:         float32   ## cached monospace character width
-    onSave*:       proc()
+    scrollAccum:   float32   ## sub-line scroll accumulator
+    onSave*:       proc() {.gcsafe.}
 
 method init*(v: EditorView, frame: Rect) =
   procCall v.View.init(frame)
@@ -39,13 +40,11 @@ proc ensureCursorVisible(v: EditorView) =
   let visRows = max(1, int((v.bounds.height - lh) / lh))
   let visCols = max(1, int((v.bounds.width - gnw) / cw) - 2)
 
-  # vertical
   if v.buf.cursor.line < v.scrollRow:
     v.scrollRow = v.buf.cursor.line
   elif v.buf.cursor.line >= v.scrollRow + visRows:
     v.scrollRow = v.buf.cursor.line - visRows + 1
 
-  # horizontal
   if v.buf.cursor.col < v.scrollCol:
     v.scrollCol = v.buf.cursor.col
   elif v.buf.cursor.col >= v.scrollCol + visCols:
@@ -54,194 +53,197 @@ proc ensureCursorVisible(v: EditorView) =
 # ── drawing ────────────────────────────────────────────────────────────────────
 
 method draw*(v: EditorView, r: Rect) =
-  let c = currentContext()
-  let f = monoFont()
-  c.strokeWidth = 0
+  {.cast(gcsafe).}:
+    let c = currentContext()
+    let f = monoFont()
+    c.strokeWidth = 0
 
-  c.fillColor = clrBg
-  c.drawRect(r)
+    c.fillColor = clrBg
+    c.drawRect(r)
 
-  if f == nil: return
+    if f == nil: return
 
-  let lh   = lineHeight()
-  let cw   = v.charWidth()
-  let gnw  = v.lineNumWidth()
-  let pad  = 4.0'f32
+    let lh   = lineHeight()
+    let cw   = v.charWidth()
+    let gnw  = v.lineNumWidth()
+    let pad  = 4.0'f32
 
-  c.withClippingRect(r):
-    let firstRow = v.scrollRow
-    let lastRow  = min(v.buf.lineCount - 1,
-                       firstRow + int(r.height / lh) + 1)
+    c.withClippingRect(r):
+      let firstRow = v.scrollRow
+      let lastRow  = min(v.buf.lineCount - 1,
+                         firstRow + int(r.height / lh) + 1)
 
-    for row in firstRow..lastRow:
-      let y = float32(row - firstRow) * lh
+      for row in firstRow..lastRow:
+        let y = float32(row - firstRow) * lh
 
-      # current line highlight
-      if row == v.buf.cursor.line:
-        c.fillColor = clrCurrentLine
-        c.drawRect(newRect(0, y, r.width, lh))
+        if row == v.buf.cursor.line:
+          c.fillColor = clrCurrentLine
+          c.drawRect(newRect(0, y, r.width, lh))
 
-      # line number
-      let lnStr = $(row + 1)
-      let lnX   = gnw - cw * float32(lnStr.len) - pad
-      c.fillColor = if row == v.buf.cursor.line: clrText else: clrLineNum
-      c.drawText(f, newPoint(lnX, y + (lh - f.height) / 2), lnStr)
+        let lnStr = $(row + 1)
+        let lnX   = gnw - cw * float32(lnStr.len) - pad
+        c.fillColor = if row == v.buf.cursor.line: clrText else: clrLineNum
+        c.drawText(f, newPoint(lnX, y + (lh - f.height) / 2), lnStr)
 
-      # line text (with horizontal scroll)
-      let runeSeq = v.buf.lines[row]
-      let startCol = min(v.scrollCol, runeSeq.len)
-      let visRunes = runeSeq[startCol..^1]
-      let lineStr  = $visRunes
+        let runeSeq = v.buf.lines[row]
+        let startCol = min(v.scrollCol, runeSeq.len)
+        let visRunes = runeSeq[startCol..^1]
+        let lineStr  = $visRunes
 
-      c.fillColor = clrText
-      c.drawText(f, newPoint(gnw + pad, y + (lh - f.height) / 2), lineStr)
+        c.fillColor = clrText
+        c.drawText(f, newPoint(gnw + pad, y + (lh - f.height) / 2), lineStr)
 
-    # cursor
-    let cur = v.buf.cursor
-    if cur.line >= firstRow and cur.line <= lastRow:
-      let cy  = float32(cur.line - firstRow) * lh
-      let col = max(0, cur.col - v.scrollCol)
-      let cx  = gnw + pad + float32(col) * cw
-      c.fillColor = clrCursor
-      c.drawRect(newRect(cx, cy + 2, 2, lh - 4))
+      let cur = v.buf.cursor
+      if cur.line >= firstRow and cur.line <= lastRow:
+        let cy  = float32(cur.line - firstRow) * lh
+        let col = max(0, cur.col - v.scrollCol)
+        let cx  = gnw + pad + float32(col) * cw
+        c.fillColor = clrCursor
+        c.drawRect(newRect(cx, cy + 2, 2, lh - 4))
 
-    # gutter right border
-    c.fillColor = clrBorder
-    c.drawRect(newRect(gnw, 0, 1, r.height))
+      c.fillColor = clrBorder
+      c.drawRect(newRect(gnw, 0, 1, r.height))
 
 # ── keyboard ───────────────────────────────────────────────────────────────────
 
 method onKeyDown*(v: EditorView, e: var Event): bool =
-  if v.buf == nil: return false
+  {.cast(gcsafe).}:
+    if v.buf == nil: return false
 
-  let shift = e.modifiers.contains(VirtualKey.LeftShift) or
-              e.modifiers.contains(VirtualKey.RightShift)
-  let cmd   = e.modifiers.contains(VirtualKey.LeftGUI) or
-              e.modifiers.contains(VirtualKey.RightGUI)
+    let shift = e.modifiers.contains(VirtualKey.LeftShift) or
+                e.modifiers.contains(VirtualKey.RightShift)
+    let cmd   = e.modifiers.contains(VirtualKey.LeftGUI) or
+                e.modifiers.contains(VirtualKey.RightGUI)
 
-  case e.keyCode
-  of VirtualKey.Return:
-    v.buf.insertNewLine()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.Backspace:
-    v.buf.deleteCharBack()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.Delete:
-    v.buf.deleteCharForward()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.Left:
-    v.buf.moveCursorLeft()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.Right:
-    v.buf.moveCursorRight()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.Up:
-    v.buf.moveCursorUp()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.Down:
-    v.buf.moveCursorDown()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.Home:
-    v.buf.moveLineStart()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.End:
-    v.buf.moveLineEnd()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.PageUp:
-    let rows = max(1, int(v.bounds.height / lineHeight()) - 1)
-    for _ in 0..<rows: v.buf.moveCursorUp()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.PageDown:
-    let rows = max(1, int(v.bounds.height / lineHeight()) - 1)
-    for _ in 0..<rows: v.buf.moveCursorDown()
-    v.ensureCursorVisible()
-    v.setNeedsDisplay()
-    return true
-
-  of VirtualKey.S:
-    if cmd:
-      v.buf.saveFile()
-      if v.onSave != nil: v.onSave()
-      v.setNeedsDisplay()
-      return true
-
-  of VirtualKey.Z:
-    if cmd:
-      if shift: v.buf.redo() else: v.buf.undo()
+    case e.keyCode
+    of VirtualKey.Return:
+      v.buf.insertNewLine()
       v.ensureCursorVisible()
       v.setNeedsDisplay()
       return true
 
-  of VirtualKey.Tab:
-    # insert 2 spaces
-    for _ in 0..1: v.buf.insertChar(Rune(' '))
+    of VirtualKey.Backspace:
+      v.buf.deleteCharBack()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.Delete:
+      v.buf.deleteCharForward()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.Left:
+      v.buf.moveCursorLeft()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.Right:
+      v.buf.moveCursorRight()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.Up:
+      v.buf.moveCursorUp()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.Down:
+      v.buf.moveCursorDown()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.Home:
+      v.buf.moveLineStart()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.End:
+      v.buf.moveLineEnd()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.PageUp:
+      let rows = max(1, int(v.bounds.height / lineHeight()) - 1)
+      for _ in 0..<rows: v.buf.moveCursorUp()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.PageDown:
+      let rows = max(1, int(v.bounds.height / lineHeight()) - 1)
+      for _ in 0..<rows: v.buf.moveCursorDown()
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    of VirtualKey.S:
+      if cmd:
+        v.buf.saveFile()
+        if v.onSave != nil: v.onSave()
+        v.setNeedsDisplay()
+        return true
+
+    of VirtualKey.Z:
+      if cmd:
+        if shift: v.buf.redo() else: v.buf.undo()
+        v.ensureCursorVisible()
+        v.setNeedsDisplay()
+        return true
+
+    of VirtualKey.Tab:
+      for _ in 0..1: v.buf.insertChar(Rune(' '))
+      v.ensureCursorVisible()
+      v.setNeedsDisplay()
+      return true
+
+    else:
+      return false
+
+method onTextInput*(v: EditorView, s: string): bool =
+  {.cast(gcsafe).}:
+    if v.buf == nil: return false
+    for r in s.runes:
+      v.buf.insertChar(r)
     v.ensureCursorVisible()
     v.setNeedsDisplay()
     return true
 
-  else:
+method onTouchEv*(v: EditorView, e: var Event): bool =
+  {.cast(gcsafe).}:
+    if e.buttonState == bsDown:
+      discard v.makeFirstResponder()
+      let f   = monoFont()
+      if f == nil: return true
+      let lh  = lineHeight()
+      let cw  = v.charWidth()
+      let gnw = v.lineNumWidth()
+      let pad = 4.0'f32
+
+      let row = v.scrollRow + int(e.localPosition.y / lh)
+      let col = v.scrollCol + int((e.localPosition.x - gnw - pad) / cw)
+
+      v.buf.cursor.line = max(0, min(row, v.buf.lineCount - 1))
+      v.buf.cursor.col  = max(0, min(col, v.buf.lines[v.buf.cursor.line].len))
+      v.setNeedsDisplay()
+      return true
     return false
 
-method onTextInput*(v: EditorView, s: string): bool =
-  if v.buf == nil: return false
-  for r in s.runes:
-    v.buf.insertChar(r)
-  v.ensureCursorVisible()
-  v.setNeedsDisplay()
-  return true
-
-method onTouchEv*(v: EditorView, e: var Event): bool =
-  if e.buttonState == bsDown:
-    discard v.makeFirstResponder()
-    let f   = monoFont()
-    if f == nil: return true
-    let lh  = lineHeight()
-    let cw  = v.charWidth()
-    let gnw = v.lineNumWidth()
-    let pad = 4.0'f32
-
-    let row = v.scrollRow + int(e.localPosition.y / lh)
-    let col = v.scrollCol + int((e.localPosition.x - gnw - pad) / cw)
-
-    v.buf.cursor.line = max(0, min(row, v.buf.lineCount - 1))
-    v.buf.cursor.col  = max(0, min(col, v.buf.lines[v.buf.cursor.line].len))
-    v.setNeedsDisplay()
-    return true
-  return false
-
 method onScroll*(v: EditorView, e: var Event): bool =
-  let lh = lineHeight()
-  let delta = -int(e.offset.y / lh * 3)
-  v.scrollRow = max(0, v.scrollRow + delta)
-  v.setNeedsDisplay()
-  return true
+  {.cast(gcsafe).}:
+    let lh = lineHeight()
+    v.scrollAccum -= e.offset.y
+    let steps = int(v.scrollAccum / lh)
+    if steps != 0:
+      v.scrollAccum -= steps.float32 * lh
+      let maxScroll = max(0, v.buf.lineCount - max(1, int(v.bounds.height / lh)))
+      v.scrollRow = max(0, min(v.scrollRow + steps, maxScroll))
+      v.setNeedsDisplay()
+    return true

@@ -1,8 +1,8 @@
 ## edit.nim
 ## Entry point: creates the window and root view, then runs the application.
 
-import nimx/[app, window, view, types]
-import std/[os, strutils]
+import nimx/[window, view, types]
+import std/os
 import theme
 import views/root_view
 
