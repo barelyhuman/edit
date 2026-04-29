@@ -154,6 +154,7 @@ proc openProject*(v: RootView, dir: string) {.gcsafe.} =
 
   v.statusBar.branch = v.gitPanel.branch
   v.relayout()
+  discard v.fileTreeView.makeFirstResponder()
 
 proc openFile*(v: RootView, path: string) {.gcsafe.} =
   v.diffActive = false

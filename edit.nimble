@@ -5,7 +5,7 @@ author        = "reaper"
 description   = "A minimal text editor with git diff view"
 license       = "MIT"
 srcDir        = "src"
-bin           = @["edit"]
+bin           = @["edit"] 
 
 
 # Dependencies
