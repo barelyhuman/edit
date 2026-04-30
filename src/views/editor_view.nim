@@ -95,9 +95,12 @@ method draw*(v: EditorView, r: Rect) =
 
       let cur = v.buf.cursor
       if cur.line >= firstRow and cur.line <= lastRow:
-        let cy  = float32(cur.line - firstRow) * lh
-        let col = max(0, cur.col - v.scrollCol)
-        let cx  = gnw + pad + float32(col) * cw
+        let cy       = float32(cur.line - firstRow) * lh
+        let curRunes = v.buf.lines[cur.line]
+        let sc       = min(v.scrollCol, curRunes.len)
+        let cc       = min(cur.col, curRunes.len)
+        let beforeCx = if cc > sc: $curRunes[sc..<cc] else: ""
+        let cx       = gnw + pad + f.sizeOfString(beforeCx).width
         c.fillColor = clrCursor
         c.drawRect(newRect(cx, cy + 2, 2, lh - 4))
 
@@ -223,15 +226,27 @@ method onTouchEv*(v: EditorView, e: var Event): bool =
       let f   = monoFont()
       if f == nil: return true
       let lh  = lineHeight()
-      let cw  = v.charWidth()
       let gnw = v.lineNumWidth()
       let pad = 4.0'f32
 
       let row = v.scrollRow + int(e.localPosition.y / lh)
-      let col = v.scrollCol + int((e.localPosition.x - gnw - pad) / cw)
+      let clickedLine = max(0, min(row, v.buf.lineCount - 1))
+      let lineRunes   = v.buf.lines[clickedLine]
+      let targetX     = e.localPosition.x - gnw - pad
 
-      v.buf.cursor.line = max(0, min(row, v.buf.lineCount - 1))
-      v.buf.cursor.col  = max(0, min(col, v.buf.lines[v.buf.cursor.line].len))
+      # Walk runes from scrollCol accumulating rendered widths, pick the
+      # column whose midpoint is closest to the click X.
+      var col       = v.scrollCol
+      var accumulated = 0.0'f32
+      for i in v.scrollCol..<lineRunes.len:
+        let glyphW = f.sizeOfString($lineRunes[i]).width
+        if accumulated + glyphW / 2.0 >= targetX:
+          break
+        accumulated += glyphW
+        col = i + 1
+
+      v.buf.cursor.line = clickedLine
+      v.buf.cursor.col  = max(0, min(col, lineRunes.len))
       v.setNeedsDisplay()
       return true
     return false
